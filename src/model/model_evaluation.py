@@ -90,7 +90,7 @@ def evaluate_model(model, X_test: np.ndarray, y_test: np.ndarray):
 
         logger.debug('Model evaluation completed')
 
-        return report, cm
+        return report, cm, y_pred
     except Exception as e:
         logger.error('Error during model evaluation: %s', e)
         raise
@@ -120,6 +120,40 @@ def check_quality_gate(report: dict, min_accuracy: float) -> None:
             "refusing to register this model."
         )
     logger.debug('Quality gate passed: accuracy %.4f >= %.4f', accuracy, min_accuracy)
+
+
+def save_metrics(report: dict, file_path: str) -> None:
+    """Save headline classification metrics as JSON so DVC can track them (`dvc metrics diff`)."""
+    try:
+        macro_avg = report.get('macro avg', {})
+        weighted_avg = report.get('weighted avg', {})
+        metrics = {
+            'accuracy': report.get('accuracy'),
+            'macro_avg_precision': macro_avg.get('precision'),
+            'macro_avg_recall': macro_avg.get('recall'),
+            'macro_avg_f1-score': macro_avg.get('f1-score'),
+            'weighted_avg_precision': weighted_avg.get('precision'),
+            'weighted_avg_recall': weighted_avg.get('recall'),
+            'weighted_avg_f1-score': weighted_avg.get('f1-score'),
+        }
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        with open(file_path, 'w') as file:
+            json.dump(metrics, file, indent=4)
+        logger.debug('Metrics saved to %s', file_path)
+    except Exception as e:
+        logger.error('Error occurred while saving metrics: %s', e)
+        raise
+
+
+def save_confusion_matrix_data(y_test: np.ndarray, y_pred: np.ndarray, file_path: str) -> None:
+    """Save actual/predicted label pairs as CSV for DVC's built-in confusion-matrix plot template."""
+    try:
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        pd.DataFrame({'actual': y_test, 'predicted': y_pred}).to_csv(file_path, index=False)
+        logger.debug('Confusion matrix plot data saved to %s', file_path)
+    except Exception as e:
+        logger.error('Error occurred while saving confusion matrix plot data: %s', e)
+        raise
 
 
 def save_model_info(run_id: str, model_path: str, file_path: str) -> None:
@@ -184,7 +218,13 @@ def main():
             )
 
             # Evaluate model and get metrics
-            report, cm = evaluate_model(model, X_test_tfidf, y_test)
+            report, cm, y_pred = evaluate_model(model, X_test_tfidf, y_test)
+
+            # Write metrics/plot data DVC tracks as pipeline outputs, so `dvc metrics diff`
+            # and `dvc plots diff` show model-quality changes directly in git, without
+            # needing to open MLflow.
+            save_metrics(report, os.path.join(root_dir, 'reports', 'metrics.json'))
+            save_confusion_matrix_data(y_test, y_pred, os.path.join(root_dir, 'reports', 'confusion_matrix_data.csv'))
 
             # Quality gate: don't hand a regressed model to register_model.py.
             # This deliberately runs before save_model_info() so a model that fails

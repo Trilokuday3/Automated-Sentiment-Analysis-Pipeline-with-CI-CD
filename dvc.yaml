@@ -40,8 +40,19 @@ stages:
     - data/interim/train_processed.csv
     - data/interim/test_processed.csv
     - src/model/model_evaluation.py
+    params:
+    - model_evaluation.min_accuracy
     outs:
     - experiment_info.json
+    metrics:
+    - reports/metrics.json:
+        cache: false
+    plots:
+    - reports/confusion_matrix_data.csv:
+        cache: false
+        template: confusion
+        x: predicted
+        y: actual
 
 
   model_registration:
