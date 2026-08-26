@@ -6,11 +6,21 @@
   "action": {
     "default_popup": "popup.html"
   },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "permissions": [
     "tabs",
     "activeTab",
     "scripting",
-    "http://localhost/*",
+    "storage"
+  ],
+  "host_permissions": [
     "https://www.googleapis.com/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ]
 }
