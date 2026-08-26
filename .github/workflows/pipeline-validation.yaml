@@ -31,6 +31,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v3
+        with:
+          # Full history (not the default shallow clone) so `dvc metrics diff`/`dvc plots
+          # diff` below can compare this push's committed metrics against the previous one.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -58,3 +62,32 @@ jobs:
           else
             echo "experiment_info.json was not produced - the pipeline failed before the quality gate."
           fi
+
+      - name: Show metrics diff vs previous commit
+        if: always()
+        run: |
+          if git rev-parse --verify -q HEAD~1 > /dev/null; then
+            # Compares the committed reports/metrics.json at HEAD~1 vs HEAD directly -
+            # informational only, so it never fails the job even if there's nothing to diff.
+            dvc metrics diff HEAD~1 HEAD || echo "No metrics diff available."
+          else
+            echo "No previous commit to diff against (first commit on this branch)."
+          fi
+
+      - name: Generate plots diff vs previous commit
+        if: always()
+        run: |
+          if git rev-parse --verify -q HEAD~1 > /dev/null; then
+            dvc plots diff HEAD~1 HEAD -o dvc_plots || echo "No plots diff available."
+          else
+            echo "No previous commit to diff against (first commit on this branch)."
+          fi
+
+      - name: Upload plots diff artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dvc-plots-diff
+          path: dvc_plots
+          if-no-files-found: ignore
+          retention-days: 14
