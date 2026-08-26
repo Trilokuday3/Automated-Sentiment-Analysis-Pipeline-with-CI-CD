@@ -4,9 +4,20 @@ import json
 import mlflow
 import logging
 import os
+import sys
+import yaml
 
-# Set up MLflow tracking URI
-mlflow.set_tracking_uri("http://13.233.120.68:5000/")
+
+def _default_tracking_uri() -> str:
+    """Read the default MLflow tracking URI from params.yaml (single source of truth)."""
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'))
+    with open(os.path.join(root_dir, 'params.yaml'), 'r') as file:
+        params = yaml.safe_load(file)
+    return params['mlflow']['tracking_uri']
+
+
+# Set up MLflow tracking URI (overridable so CI/staging can point elsewhere without a code change)
+mlflow.set_tracking_uri(os.getenv('MLFLOW_TRACKING_URI', _default_tracking_uri()))
 
 
 # logging configuration
@@ -72,6 +83,7 @@ def main():
     except Exception as e:
         logger.error('Failed to complete the model registration process: %s', e)
         print(f"Error: {e}")
+        sys.exit(1)
 
 if __name__ == '__main__':
     main()

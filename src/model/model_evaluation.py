@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pickle
 import logging
+import sys
 import yaml
 import mlflow
 import mlflow.sklearn
@@ -109,6 +110,17 @@ def log_confusion_matrix(cm, dataset_name):
     mlflow.log_artifact(cm_file_path)
     plt.close()
 
+def check_quality_gate(report: dict, min_accuracy: float) -> None:
+    """Raise if the model's accuracy is below the minimum required to register it."""
+    accuracy = report.get('accuracy')
+    if accuracy is None or accuracy < min_accuracy:
+        raise ValueError(
+            f"Model accuracy {accuracy} is below the required minimum {min_accuracy}; "
+            "refusing to register this model."
+        )
+    logger.debug('Quality gate passed: accuracy %.4f >= %.4f', accuracy, min_accuracy)
+
+
 def save_model_info(run_id: str, model_path: str, file_path: str) -> None:
     """Save the model run ID and path to a JSON file."""
     try:
@@ -127,20 +139,22 @@ def save_model_info(run_id: str, model_path: str, file_path: str) -> None:
 
 
 def main():
-    mlflow.set_tracking_uri("http://13.233.120.68:5000/")
+    # Load parameters from YAML file
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'))
+    params = load_params(os.path.join(root_dir, 'params.yaml'))
+    min_accuracy = params['model_evaluation']['min_accuracy']
 
+    # Tracking server URI can be overridden without a code change (e.g. pointing CI at a
+    # different MLflow instance than a developer's local one); params.yaml holds the default.
+    mlflow.set_tracking_uri(os.getenv('MLFLOW_TRACKING_URI', params['mlflow']['tracking_uri']))
     mlflow.set_experiment('dvc-pipeline-runs')
-    
+
     with mlflow.start_run() as run:
         try:
-            # Load parameters from YAML file
-            root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'))
-            params = load_params(os.path.join(root_dir, 'params.yaml'))
-
             # Log parameters
             for key, value in params.items():
                 mlflow.log_param(key, value)
-            
+
             # Load model and vectorizer
             model = load_model(os.path.join(root_dir, 'lgbm_model.pkl'))
             vectorizer = load_vectorizer(os.path.join(root_dir, 'tfidf_vectorizer.pkl'))
@@ -166,6 +180,15 @@ def main():
                 input_example=input_example  # <--- Added input example
             )
 
+            # Evaluate model and get metrics
+            report, cm = evaluate_model(model, X_test_tfidf, y_test)
+
+            # Quality gate: don't hand a regressed model to register_model.py.
+            # This deliberately runs before save_model_info() so a model that fails
+            # the gate never gets an experiment_info.json for the registration stage
+            # to pick up.
+            check_quality_gate(report, min_accuracy)
+
             # Save model info
             # artifact_uri = mlflow.get_artifact_uri()
             model_path = "lgbm_model"
@@ -173,9 +196,6 @@ def main():
 
             # Log the vectorizer as an artifact
             mlflow.log_artifact(os.path.join(root_dir, 'tfidf_vectorizer.pkl'))
-
-            # Evaluate model and get metrics
-            report, cm = evaluate_model(model, X_test_tfidf, y_test)
 
             # Log classification report metrics for the test data
             for label, metrics in report.items():
@@ -197,6 +217,7 @@ def main():
         except Exception as e:
             logger.error(f"Failed to complete model evaluation: {e}")
             print(f"Error: {e}")
+            sys.exit(1)
 
 if __name__ == '__main__':
     main()
