@@ -1,6 +1,7 @@
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend before importing pyplot
 
+import hmac
 import json
 import logging
 import os
@@ -63,6 +64,9 @@ ALLOWED_ORIGINS = os.getenv('ALLOWED_ORIGINS', '*')
 RATELIMIT_STORAGE_URI = os.getenv('RATELIMIT_STORAGE_URI', 'memory://')
 DEFAULT_RATE_LIMITS = os.getenv('DEFAULT_RATE_LIMITS', '200 per minute')
 RATELIMIT_ENABLED = os.getenv('RATELIMIT_ENABLED', 'true').lower() == 'true'
+# If set, every request except the exempt paths below must send a matching X-API-Key header.
+# Left unset, auth is disabled - a safe default for local dev / a fresh clone with no .env.
+API_KEY = os.getenv('API_KEY')
 
 app = Flask(__name__)
 CORS(app, origins='*' if ALLOWED_ORIGINS == '*' else ALLOWED_ORIGINS.split(','))
@@ -80,6 +84,22 @@ limiter = Limiter(
 def _start_request_timer():
     g.request_id = request.headers.get('X-Request-Id', str(uuid.uuid4()))
     g.start_time = time.time()
+
+
+# Paths that must stay reachable without a key: '/' is just a welcome message, and '/health'
+# is polled by Docker's HEALTHCHECK and the CD workflow's post-deploy health check, neither of
+# which sends auth headers.
+_API_KEY_EXEMPT_PATHS = {'/', '/health'}
+
+
+@app.before_request
+def _require_api_key():
+    if not API_KEY or request.path in _API_KEY_EXEMPT_PATHS:
+        return None
+    provided_key = request.headers.get('X-API-Key', '')
+    if not hmac.compare_digest(provided_key, API_KEY):
+        return jsonify({"error": "Missing or invalid API key"}), 401
+    return None
 
 
 @app.after_request
