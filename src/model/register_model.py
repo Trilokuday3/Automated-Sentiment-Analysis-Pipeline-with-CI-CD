@@ -37,6 +37,7 @@ file_handler.setFormatter(formatter)
 logger.addHandler(console_handler)
 logger.addHandler(file_handler)
 
+
 def load_model_info(file_path: str) -> dict:
     """Load the model info from a JSON file."""
     try:
@@ -50,6 +51,7 @@ def load_model_info(file_path: str) -> dict:
     except Exception as e:
         logger.error('Unexpected error occurred while loading the model info: %s', e)
         raise
+
 
 def register_model(model_name: str, model_info: dict):
     """Register the model to the MLflow Model Registry and promote it straight to Production.
@@ -80,11 +82,12 @@ def register_model(model_name: str, model_info: dict):
         logger.error('Error during model registration: %s', e)
         raise
 
+
 def main():
     try:
         model_info_path = 'experiment_info.json'
         model_info = load_model_info(model_info_path)
-        
+
         # model_name = "yt_chrome_plugin_model"
         model_name = "my_model"
         register_model(model_name, model_info)
@@ -92,6 +95,7 @@ def main():
         logger.error('Failed to complete the model registration process: %s', e)
         print(f"Error: {e}")
         sys.exit(1)
+
 
 if __name__ == '__main__':
     main()

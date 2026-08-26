@@ -16,12 +16,10 @@ import io
 import matplotlib.pyplot as plt
 from wordcloud import WordCloud
 import mlflow
-import numpy as np
 import re
 import pandas as pd
 from nltk.corpus import stopwords
 from nltk.stem import WordNetLemmatizer
-from mlflow.tracking import MlflowClient
 import matplotlib.dates as mdates
 import pickle
 
@@ -219,7 +217,10 @@ def predict_with_timestamps():
         return jsonify({"error": f"Prediction failed: {str(e)}"}), 500
 
     # Return the response with original comments, predicted sentiments, and timestamps
-    response = [{"comment": comment, "sentiment": sentiment, "timestamp": timestamp} for comment, sentiment, timestamp in zip(comments, predictions, timestamps)]
+    response = [
+        {"comment": comment, "sentiment": sentiment, "timestamp": timestamp}
+        for comment, sentiment, timestamp in zip(comments, predictions, timestamps)
+    ]
     return jsonify(response)
 
 

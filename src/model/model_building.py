@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import os
+import sys
 import pickle
 import yaml
 import logging
@@ -82,7 +83,13 @@ def apply_tfidf(train_data: pd.DataFrame, max_features: int, ngram_range: tuple)
         raise
 
 
-def train_lgbm(X_train: np.ndarray, y_train: np.ndarray, learning_rate: float, max_depth: int, n_estimators: int) -> lgb.LGBMClassifier:
+def train_lgbm(
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    learning_rate: float,
+    max_depth: int,
+    n_estimators: int,
+) -> lgb.LGBMClassifier:
     """Train a LightGBM model."""
     try:
         best_model = lgb.LGBMClassifier(
@@ -151,6 +158,7 @@ def main():
     except Exception as e:
         logger.error('Failed to complete the feature engineering and model building process: %s', e)
         print(f"Error: {e}")
+        sys.exit(1)
 
 
 if __name__ == '__main__':

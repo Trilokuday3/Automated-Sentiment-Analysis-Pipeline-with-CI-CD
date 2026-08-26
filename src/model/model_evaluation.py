@@ -87,7 +87,7 @@ def evaluate_model(model, X_test: np.ndarray, y_test: np.ndarray):
         y_pred = model.predict(X_test)
         report = classification_report(y_test, y_pred, output_dict=True)
         cm = confusion_matrix(y_test, y_pred)
-        
+
         logger.debug('Model evaluation completed')
 
         return report, cm
@@ -109,6 +109,7 @@ def log_confusion_matrix(cm, dataset_name):
     plt.savefig(cm_file_path)
     mlflow.log_artifact(cm_file_path)
     plt.close()
+
 
 def check_quality_gate(report: dict, min_accuracy: float) -> None:
     """Raise if the model's accuracy is below the minimum required to register it."""
@@ -167,7 +168,9 @@ def main():
             y_test = test_data['category'].values
 
             # Create a DataFrame for signature inference (using first few rows as an example)
-            input_example = pd.DataFrame(X_test_tfidf.toarray()[:5], columns=vectorizer.get_feature_names_out())  # <--- Added for signature
+            input_example = pd.DataFrame(
+                X_test_tfidf.toarray()[:5], columns=vectorizer.get_feature_names_out()
+            )  # <--- Added for signature
 
             # Infer the signature
             signature = infer_signature(input_example, model.predict(X_test_tfidf[:5]))  # <--- Added for signature
@@ -218,6 +221,7 @@ def main():
             logger.error(f"Failed to complete model evaluation: {e}")
             print(f"Error: {e}")
             sys.exit(1)
+
 
 if __name__ == '__main__':
     main()
