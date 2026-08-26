@@ -1,8 +1,17 @@
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend before importing pyplot
 
-from flask import Flask, request, jsonify, send_file
+import json
+import logging
+import os
+import time
+import uuid
+
+from dotenv import load_dotenv
+from flask import Flask, request, jsonify, send_file, g
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 import io
 import matplotlib.pyplot as plt
 from wordcloud import WordCloud
@@ -16,8 +25,82 @@ from mlflow.tracking import MlflowClient
 import matplotlib.dates as mdates
 import pickle
 
+load_dotenv()
+
+
+class JsonFormatter(logging.Formatter):
+    """Emits one JSON object per log line so logs are grep/parse-able (CloudWatch, jq, etc.)."""
+
+    def format(self, record):
+        payload = {
+            "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exc_info"] = self.formatException(record.exc_info)
+        extra_fields = getattr(record, "extra_fields", None)
+        if extra_fields:
+            payload.update(extra_fields)
+        return json.dumps(payload)
+
+
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(JsonFormatter())
+logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
+logger = logging.getLogger(__name__)
+
+# --- Configuration (all overridable via environment / .env, safe defaults for local dev) ---
+MODEL_PATH = os.getenv('MODEL_PATH', './lgbm_model.pkl')
+VECTORIZER_PATH = os.getenv('VECTORIZER_PATH', './tfidf_vectorizer.pkl')
+# If set, the model is loaded from the MLflow Model Registry instead of the local pickle
+# (e.g. "models:/my_model/Production"). Leave unset to keep the current pickle-based behavior.
+MLFLOW_MODEL_URI = os.getenv('MLFLOW_MODEL_URI')
+MLFLOW_TRACKING_URI = os.getenv('MLFLOW_TRACKING_URI')
+PORT = int(os.getenv('PORT', '8080'))
+DEBUG = os.getenv('FLASK_DEBUG', 'false').lower() == 'true'
+MAX_COMMENTS = int(os.getenv('MAX_COMMENTS', '2000'))
+ALLOWED_ORIGINS = os.getenv('ALLOWED_ORIGINS', '*')
+RATELIMIT_STORAGE_URI = os.getenv('RATELIMIT_STORAGE_URI', 'memory://')
+DEFAULT_RATE_LIMITS = os.getenv('DEFAULT_RATE_LIMITS', '200 per minute')
+RATELIMIT_ENABLED = os.getenv('RATELIMIT_ENABLED', 'true').lower() == 'true'
+
 app = Flask(__name__)
-CORS(app)  # Enable CORS for all routes
+CORS(app, origins='*' if ALLOWED_ORIGINS == '*' else ALLOWED_ORIGINS.split(','))
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    default_limits=[DEFAULT_RATE_LIMITS],
+    storage_uri=RATELIMIT_STORAGE_URI,
+    enabled=RATELIMIT_ENABLED,
+)
+
+
+@app.before_request
+def _start_request_timer():
+    g.request_id = request.headers.get('X-Request-Id', str(uuid.uuid4()))
+    g.start_time = time.time()
+
+
+@app.after_request
+def _log_request(response):
+    duration_ms = round((time.time() - g.get('start_time', time.time())) * 1000, 2)
+    logger.info(
+        "request completed",
+        extra={"extra_fields": {
+            "request_id": g.get('request_id'),
+            "method": request.method,
+            "path": request.path,
+            "status": response.status_code,
+            "duration_ms": duration_ms,
+            "remote_addr": request.remote_addr,
+        }}
+    )
+    response.headers['X-Request-Id'] = g.get('request_id', '')
+    return response
+
 
 # Define the preprocessing function
 def preprocess_comment(comment):
@@ -45,58 +128,73 @@ def preprocess_comment(comment):
 
         return comment
     except Exception as e:
-        print(f"Error in preprocessing comment: {e}")
+        logger.error("Error in preprocessing comment: %s", e)
         return comment
 
 
+def load_model_and_vectorizer():
+    """Load the trained model and vectorizer.
 
-# Load the model and vectorizer from the model registry and local storage
-# def load_model_and_vectorizer(model_name, model_version, vectorizer_path):
-#     # Set MLflow tracking URI to your server
-#     mlflow.set_tracking_uri("http://ec2-54-167-108-249.compute-1.amazonaws.com:5000/")  # Replace with your MLflow tracking URI
-#     client = MlflowClient()
-#     model_uri = f"models:/{model_name}/{model_version}"
-#     model = mlflow.pyfunc.load_model(model_uri)
-#     with open(vectorizer_path, 'rb') as file:
-#         vectorizer = pickle.load(file)
-   
-#     return model, vectorizer
-
-
-
-def load_model(model_path, vectorizer_path):
-    """Load the trained model."""
-    try:
-        with open(model_path, 'rb') as file:
-            model = pickle.load(file)
-        
-        with open(vectorizer_path, 'rb') as file:
+    If MLFLOW_MODEL_URI is set, the model is pulled from the MLflow Model Registry so
+    promoting a model there (e.g. to the "Production" stage) is enough to update what's
+    served, without a redeploy. Otherwise falls back to the local pickle files, which is
+    the historical/default behavior.
+    """
+    if MLFLOW_MODEL_URI:
+        if MLFLOW_TRACKING_URI:
+            mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+        logger.info("Loading model from MLflow registry: %s", MLFLOW_MODEL_URI)
+        registry_model = mlflow.pyfunc.load_model(MLFLOW_MODEL_URI)
+        with open(VECTORIZER_PATH, 'rb') as file:
             vectorizer = pickle.load(file)
-      
-        return model, vectorizer
-    except Exception as e:
-        raise
+        return registry_model, vectorizer
+
+    logger.info("Loading model from local pickle files: %s, %s", MODEL_PATH, VECTORIZER_PATH)
+    with open(MODEL_PATH, 'rb') as file:
+        model = pickle.load(file)
+    with open(VECTORIZER_PATH, 'rb') as file:
+        vectorizer = pickle.load(file)
+    return model, vectorizer
 
 
 # Initialize the model and vectorizer
-model, vectorizer = load_model("./lgbm_model.pkl", "./tfidf_vectorizer.pkl")  
+model, vectorizer = load_model_and_vectorizer()
 
-# Initialize the model and vectorizer
-# model, vectorizer = load_model_and_vectorizer("my_model", "1", "./tfidf_vectorizer.pkl")  # Update paths and versions as needed
+
+def _predict(dense_comments):
+    """Run model.predict, normalizing MLflow pyfunc's DataFrame output to a plain list."""
+    predictions = model.predict(dense_comments)
+    if hasattr(predictions, 'tolist'):
+        predictions = predictions.tolist()
+    else:
+        predictions = list(predictions)
+    return predictions
+
 
 @app.route('/')
 def home():
     return "Welcome to our flask api"
 
 
+@app.route('/health')
+def health():
+    return jsonify({"status": "ok", "model_loaded": model is not None, "vectorizer_loaded": vectorizer is not None})
+
 
 @app.route('/predict_with_timestamps', methods=['POST'])
 def predict_with_timestamps():
-    data = request.json
+    data = request.json or {}
     comments_data = data.get('comments')
-    
-    if not comments_data:
+
+    if not comments_data or not isinstance(comments_data, list):
         return jsonify({"error": "No comments provided"}), 400
+
+    if len(comments_data) > MAX_COMMENTS:
+        return jsonify({"error": f"Too many comments; max {MAX_COMMENTS} per request"}), 400
+
+    for item in comments_data:
+        if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not isinstance(item.get('timestamp'), str):
+            return jsonify({"error": "Each comment must be an object with string 'text' and 'timestamp' fields"}), 400
 
     try:
         comments = [item['text'] for item in comments_data]
@@ -104,80 +202,85 @@ def predict_with_timestamps():
 
         # Preprocess each comment before vectorizing
         preprocessed_comments = [preprocess_comment(comment) for comment in comments]
-        
+
         # Transform comments using the vectorizer
         transformed_comments = vectorizer.transform(preprocessed_comments)
 
         # Convert the sparse matrix to dense format
         dense_comments = transformed_comments.toarray()  # Convert to dense array
-        
+
         # Make predictions
-        predictions = model.predict(dense_comments).tolist()  # Convert to list
-        
+        predictions = _predict(dense_comments)
+
         # Convert predictions to strings for consistency
         predictions = [str(pred) for pred in predictions]
     except Exception as e:
+        logger.error("Error in /predict_with_timestamps: %s", e)
         return jsonify({"error": f"Prediction failed: {str(e)}"}), 500
-    
+
     # Return the response with original comments, predicted sentiments, and timestamps
     response = [{"comment": comment, "sentiment": sentiment, "timestamp": timestamp} for comment, sentiment, timestamp in zip(comments, predictions, timestamps)]
     return jsonify(response)
 
 
-
 @app.route('/predict', methods=['POST'])
 def predict():
-    data = request.json
+    data = request.json or {}
     comments = data.get('comments')
-    print("i am the comment: ",comments)
-    print("i am the comment type: ",type(comments))
-    
-    if not comments:
+
+    if not comments or not isinstance(comments, list):
         return jsonify({"error": "No comments provided"}), 400
+
+    if len(comments) > MAX_COMMENTS:
+        return jsonify({"error": f"Too many comments; max {MAX_COMMENTS} per request"}), 400
+
+    if not all(isinstance(comment, str) for comment in comments):
+        return jsonify({"error": "All comments must be strings"}), 400
 
     try:
         # Preprocess each comment before vectorizing
         preprocessed_comments = [preprocess_comment(comment) for comment in comments]
-        
+
         # Transform comments using the vectorizer
         transformed_comments = vectorizer.transform(preprocessed_comments)
 
         # Convert the sparse matrix to dense format
         dense_comments = transformed_comments.toarray()  # Convert to dense array
-        
+
         # Make predictions
-        predictions = model.predict(dense_comments).tolist()  # Convert to list
-        
-        # Convert predictions to strings for consistency
-        # predictions = [str(pred) for pred in predictions]
+        predictions = _predict(dense_comments)
     except Exception as e:
+        logger.error("Error in /predict: %s", e)
         return jsonify({"error": f"Prediction failed: {str(e)}"}), 500
-    
+
     # Return the response with original comments and predicted sentiments
     response = [{"comment": comment, "sentiment": sentiment} for comment, sentiment in zip(comments, predictions)]
     return jsonify(response)
 
 
-
 @app.route('/generate_chart', methods=['POST'])
 def generate_chart():
-    try:
-        data = request.get_json()
-        sentiment_counts = data.get('sentiment_counts')
-        
-        if not sentiment_counts:
-            return jsonify({"error": "No sentiment counts provided"}), 400
+    data = request.get_json() or {}
+    sentiment_counts = data.get('sentiment_counts')
 
-        # Prepare data for the pie chart
-        labels = ['Positive', 'Neutral', 'Negative']
+    if not sentiment_counts or not isinstance(sentiment_counts, dict):
+        return jsonify({"error": "No sentiment counts provided"}), 400
+
+    try:
         sizes = [
             int(sentiment_counts.get('1', 0)),
             int(sentiment_counts.get('0', 0)),
-            int(sentiment_counts.get('-1', 0))
+            int(sentiment_counts.get('-1', 0)),
         ]
-        if sum(sizes) == 0:
-            raise ValueError("Sentiment counts sum to zero")
-        
+    except (TypeError, ValueError):
+        return jsonify({"error": "Sentiment counts must be numeric"}), 400
+
+    if sum(sizes) == 0:
+        return jsonify({"error": "Sentiment counts sum to zero"}), 400
+
+    try:
+        # Prepare data for the pie chart
+        labels = ['Positive', 'Neutral', 'Negative']
         colors = ['#36A2EB', '#C9CBCF', '#FF6384']  # Blue, Gray, Red
 
         # Generate the pie chart
@@ -204,15 +307,22 @@ def generate_chart():
         app.logger.error(f"Error in /generate_chart: {e}")
         return jsonify({"error": f"Chart generation failed: {str(e)}"}), 500
 
+
 @app.route('/generate_wordcloud', methods=['POST'])
 def generate_wordcloud():
+    data = request.get_json() or {}
+    comments = data.get('comments')
+
+    if not comments or not isinstance(comments, list):
+        return jsonify({"error": "No comments provided"}), 400
+
+    if len(comments) > MAX_COMMENTS:
+        return jsonify({"error": f"Too many comments; max {MAX_COMMENTS} per request"}), 400
+
+    if not all(isinstance(comment, str) for comment in comments):
+        return jsonify({"error": "All comments must be strings"}), 400
+
     try:
-        data = request.get_json()
-        comments = data.get('comments')
-
-        if not comments:
-            return jsonify({"error": "No comments provided"}), 400
-
         # Preprocess comments
         preprocessed_comments = [preprocess_comment(comment) for comment in comments]
 
@@ -240,15 +350,20 @@ def generate_wordcloud():
         app.logger.error(f"Error in /generate_wordcloud: {e}")
         return jsonify({"error": f"Word cloud generation failed: {str(e)}"}), 500
 
+
 @app.route('/generate_trend_graph', methods=['POST'])
 def generate_trend_graph():
+    data = request.get_json() or {}
+    sentiment_data = data.get('sentiment_data')
+
+    if not sentiment_data or not isinstance(sentiment_data, list):
+        return jsonify({"error": "No sentiment data provided"}), 400
+
+    for item in sentiment_data:
+        if not isinstance(item, dict) or 'timestamp' not in item or 'sentiment' not in item:
+            return jsonify({"error": "Each sentiment data point needs 'timestamp' and 'sentiment' fields"}), 400
+
     try:
-        data = request.get_json()
-        sentiment_data = data.get('sentiment_data')
-
-        if not sentiment_data:
-            return jsonify({"error": "No sentiment data provided"}), 400
-
         # Convert sentiment_data to DataFrame
         df = pd.DataFrame(sentiment_data)
         df['timestamp'] = pd.to_datetime(df['timestamp'])
@@ -263,7 +378,7 @@ def generate_trend_graph():
         sentiment_labels = {-1: 'Negative', 0: 'Neutral', 1: 'Positive'}
 
         # Resample the data over monthly intervals and count sentiments
-        monthly_counts = df.resample('M')['sentiment'].value_counts().unstack(fill_value=0)
+        monthly_counts = df.resample('ME')['sentiment'].value_counts().unstack(fill_value=0)
 
         # Calculate total counts per month
         monthly_totals = monthly_counts.sum(axis=1)
@@ -324,6 +439,5 @@ def generate_trend_graph():
         return jsonify({"error": f"Trend graph generation failed: {str(e)}"}), 500
 
 
-
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='0.0.0.0', port=PORT, debug=DEBUG)
