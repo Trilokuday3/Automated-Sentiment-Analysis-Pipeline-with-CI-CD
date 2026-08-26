@@ -3,17 +3,20 @@
 document.addEventListener("DOMContentLoaded", () => {
   const apiKeyInput = document.getElementById("apiKey");
   const apiUrlInput = document.getElementById("apiUrl");
+  const backendApiKeyInput = document.getElementById("backendApiKey");
   const saveButton = document.getElementById("save");
   const statusDiv = document.getElementById("status");
 
-  chrome.storage.sync.get(["apiKey", "apiUrl"], (stored) => {
+  chrome.storage.sync.get(["apiKey", "apiUrl", "backendApiKey"], (stored) => {
     if (stored.apiKey) apiKeyInput.value = stored.apiKey;
     if (stored.apiUrl) apiUrlInput.value = stored.apiUrl;
+    if (stored.backendApiKey) backendApiKeyInput.value = stored.backendApiKey;
   });
 
   saveButton.addEventListener("click", async () => {
     const apiKey = apiKeyInput.value.trim();
     const apiUrl = apiUrlInput.value.trim().replace(/\/+$/, "");
+    const backendApiKey = backendApiKeyInput.value.trim();
 
     if (apiUrl) {
       // Manifest V3 only ships broad "*://*/*" access as an optional permission, so the
@@ -35,7 +38,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    chrome.storage.sync.set({ apiKey, apiUrl }, () => {
+    chrome.storage.sync.set({ apiKey, apiUrl, backendApiKey }, () => {
       statusDiv.style.color = "#4caf50";
       statusDiv.textContent = "Saved.";
       setTimeout(() => {

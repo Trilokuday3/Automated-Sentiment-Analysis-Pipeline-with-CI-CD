@@ -2,10 +2,23 @@
 
 document.addEventListener("DOMContentLoaded", async () => {
   const outputDiv = document.getElementById("output");
-  const API_KEY = 'AIzaSyAHxO8ZCKPLODbhgSQcDV49Bv8cgkOA8Z4';  // Replace with your actual YouTube Data API key
-  // const API_URL = 'http://my-elb-2062136355.us-east-1.elb.amazonaws.com:80';   
-  // const API_URL = 'http://localhost:5000/';
-  const API_URL = 'http://3.109.59.182:5000/';
+  document.getElementById("settings-link").addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+  const { apiKey: API_KEY, apiUrl, backendApiKey: BACKEND_API_KEY } = await chrome.storage.sync.get(["apiKey", "apiUrl", "backendApiKey"]);
+  const API_URL = (apiUrl || "").replace(/\/+$/, "");
+  // Only sent if the user configured one in Settings; the backend treats it as optional too
+  // (auth is only enforced when the backend's own API_KEY env var is set).
+  const BACKEND_HEADERS = BACKEND_API_KEY
+    ? { "Content-Type": "application/json", "X-API-Key": BACKEND_API_KEY }
+    : { "Content-Type": "application/json" };
+
+  if (!API_KEY || !API_URL) {
+    outputDiv.innerHTML = `
+      <p>Set your YouTube Data API key and backend URL in the extension settings before analyzing a video.</p>
+      <button id="open-options">Open Settings</button>`;
+    document.getElementById("open-options").addEventListener("click", () => chrome.runtime.openOptionsPage());
+    return;
+  }
 
   // Get the current tab's URL
   chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
@@ -152,7 +165,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const response = await fetch(`${API_URL}/predict_with_timestamps`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: BACKEND_HEADERS,
         body: JSON.stringify({ comments })
       });
       const result = await response.json();
@@ -172,7 +185,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const response = await fetch(`${API_URL}/generate_chart`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: BACKEND_HEADERS,
         body: JSON.stringify({ sentiment_counts: sentimentCounts })
       });
       if (!response.ok) {
@@ -197,7 +210,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const response = await fetch(`${API_URL}/generate_wordcloud`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: BACKEND_HEADERS,
         body: JSON.stringify({ comments })
       });
       if (!response.ok) {
@@ -222,7 +235,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const response = await fetch(`${API_URL}/generate_trend_graph`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: BACKEND_HEADERS,
         body: JSON.stringify({ sentiment_data: sentimentData })
       });
       if (!response.ok) {

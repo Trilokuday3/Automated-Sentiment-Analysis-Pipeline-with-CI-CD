@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>YouTube Comment Insights - Settings</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #1e1e1e;
+      color: #f1f1f1;
+      padding: 20px;
+      max-width: 480px;
+    }
+    h1 {
+      font-size: 18px;
+    }
+    label {
+      display: block;
+      margin-top: 12px;
+      margin-bottom: 4px;
+      font-size: 13px;
+      color: #cccccc;
+    }
+    input {
+      width: 100%;
+      padding: 8px;
+      box-sizing: border-box;
+      background-color: #2b2b2b;
+      color: #f1f1f1;
+      border: 1px solid #444;
+      border-radius: 4px;
+    }
+    button {
+      margin-top: 16px;
+      padding: 8px 16px;
+      background-color: #0099ff;
+      color: #ffffff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    #status {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #4caf50;
+    }
+    p.hint {
+      font-size: 12px;
+      color: #999999;
+    }
+  </style>
+</head>
+<body>
+  <h1>YouTube Comment Insights - Settings</h1>
+  <p class="hint">
+    These values are stored locally in your browser (chrome.storage.sync) and are never
+    committed to source control.
+  </p>
+
+  <label for="apiKey">YouTube Data API Key</label>
+  <input type="text" id="apiKey" placeholder="AIza..." />
+  <p class="hint">Create one at the <a href="https://console.cloud.google.com/" target="_blank" style="color:#0099ff;">Google Cloud Console</a>.</p>
+
+  <label for="apiUrl">Backend API URL</label>
+  <input type="text" id="apiUrl" placeholder="http://localhost:8080" />
+  <p class="hint">Base URL of the Flask sentiment analysis backend (no trailing slash).</p>
+
+  <label for="backendApiKey">Backend API Key</label>
+  <input type="text" id="backendApiKey" placeholder="Leave blank if your backend doesn't require one" />
+  <p class="hint">Sent as the X-API-Key header. Only needed if the backend has API_KEY set.</p>
+
+  <button id="save">Save</button>
+  <div id="status"></div>
+
+  <script src="options.js"></script>
+</body>
+</html>
