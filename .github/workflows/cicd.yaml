@@ -19,11 +19,23 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v3
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          python -m nltk.downloader stopwords wordnet
+
       - name: Lint code
-        run: echo "Linting repository"
+        run: |
+          flake8 flask_app src tests --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 flask_app src tests --count --exit-zero --max-line-length=127 --statistics
 
       - name: Run unit tests
-        run: echo "Running unit tests"
+        run: pytest tests/ -v --cov=flask_app --cov=src --cov-report=term-missing --cov-fail-under=60
 
   build-and-push-ecr-image:
     name: Continuous Delivery
@@ -53,14 +65,13 @@ jobs:
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY_NAME }}
-          IMAGE_TAG: latest
         run: |
-          # Build a docker container and
-          # push it to ECR so that it can
-          # be deployed to ECS.
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          echo "::set-output name=image::$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          # Build a docker container and push it to ECR, tagged with the commit SHA so a
+          # specific build can always be redeployed later. The `latest` tag is only moved to
+          # point at this build once the Continuous-Deployment job confirms it's healthy.
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" >> "$GITHUB_OUTPUT"
   Continuous-Deployment:
     needs: build-and-push-ecr-image
     runs-on: self-hosted
@@ -82,18 +93,69 @@ jobs:
       - name: Free up disk space
         run: docker system prune -af --volumes
 
-      - name: Pull latest images
+      - name: Record currently running image (for rollback)
+        id: previous
         run: |
-          docker pull ${{secrets.AWS_ECR_LOGIN_URI}}/${{ secrets.ECR_REPOSITORY_NAME }}:latest
+          if docker ps -q --filter "name=cnncls" | grep -q .; then
+            echo "image=$(docker inspect --format='{{.Config.Image}}' cnncls)" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pull new image
+        run: |
+          docker pull ${{ secrets.AWS_ECR_LOGIN_URI }}/${{ secrets.ECR_REPOSITORY_NAME }}:${{ github.sha }}
 
       - name: Stop and remove container if running
         run: |
           docker ps -q --filter "name=cnncls" | grep -q . && docker stop cnncls && docker rm -fv cnncls || true
 
-      - name: Run Docker Image to serve users
+      - name: Run Docker image to serve users
         run: |
-          docker run -d -p 8080:8080 --name=cnncls -e 'AWS_ACCESS_KEY_ID=${{ secrets.AWS_ACCESS_KEY_ID }}' -e 'AWS_SECRET_ACCESS_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }}' -e 'AWS_REGION=${{ secrets.AWS_REGION }}'  ${{secrets.AWS_ECR_LOGIN_URI}}/${{ secrets.ECR_REPOSITORY_NAME }}:latest
+          docker run -d -p 8080:8080 --name=cnncls --restart unless-stopped \
+            -e 'AWS_ACCESS_KEY_ID=${{ secrets.AWS_ACCESS_KEY_ID }}' \
+            -e 'AWS_SECRET_ACCESS_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }}' \
+            -e 'AWS_REGION=${{ secrets.AWS_REGION }}' \
+            ${{ secrets.AWS_ECR_LOGIN_URI }}/${{ secrets.ECR_REPOSITORY_NAME }}:${{ github.sha }}
+
+      - name: Health check new container
+        id: health
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fs http://localhost:8080/health; then
+              echo "Health check passed"
+              exit 0
+            fi
+            echo "Waiting for service to become healthy... ($i/10)"
+            sleep 3
+          done
+          echo "Health check failed"
+          exit 1
+
+      - name: Roll back to previous image on failed health check
+        if: failure() && steps.health.outcome == 'failure'
+        env:
+          PREV_IMAGE: ${{ steps.previous.outputs.image }}
+        run: |
+          docker stop cnncls || true
+          docker rm -fv cnncls || true
+          if [ -n "$PREV_IMAGE" ]; then
+            docker run -d -p 8080:8080 --name=cnncls --restart unless-stopped \
+              -e 'AWS_ACCESS_KEY_ID=${{ secrets.AWS_ACCESS_KEY_ID }}' \
+              -e 'AWS_SECRET_ACCESS_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }}' \
+              -e 'AWS_REGION=${{ secrets.AWS_REGION }}' \
+              "$PREV_IMAGE"
+            echo "Rolled back to $PREV_IMAGE"
+          else
+            echo "No previous image recorded; nothing to roll back to"
+          fi
+          exit 1
+
+      - name: Move latest tag to this build
+        run: |
+          docker tag ${{ secrets.AWS_ECR_LOGIN_URI }}/${{ secrets.ECR_REPOSITORY_NAME }}:${{ github.sha }} ${{ secrets.AWS_ECR_LOGIN_URI }}/${{ secrets.ECR_REPOSITORY_NAME }}:latest
+          docker push ${{ secrets.AWS_ECR_LOGIN_URI }}/${{ secrets.ECR_REPOSITORY_NAME }}:latest
 
       - name: Clean previous images and containers
         run: |
-          docker system prune -f    
+          docker system prune -f
