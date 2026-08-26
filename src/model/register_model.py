@@ -52,22 +52,30 @@ def load_model_info(file_path: str) -> dict:
         raise
 
 def register_model(model_name: str, model_info: dict):
-    """Register the model to the MLflow Model Registry."""
+    """Register the model to the MLflow Model Registry and promote it straight to Production.
+
+    model_evaluation.py's quality gate already refuses to write experiment_info.json for a
+    model that didn't clear the minimum accuracy in params.yaml, so by the time this runs the
+    model has already earned the right to serve live traffic. archive_existing_versions=True
+    moves whatever was previously in Production to Archived, so there's always exactly one
+    Production version.
+    """
     try:
         model_uri = f"runs:/{model_info['run_id']}/{model_info['model_path']}"
-        
+
         # Register the model
         model_version = mlflow.register_model(model_uri, model_name)
-        
-        # Transition the model to "Staging" stage
+
+        # Promote straight to "Production", archiving whatever version held it before
         client = mlflow.tracking.MlflowClient()
         client.transition_model_version_stage(
             name=model_name,
             version=model_version.version,
-            stage="Staging"
+            stage="Production",
+            archive_existing_versions=True,
         )
-        
-        logger.debug(f'Model {model_name} version {model_version.version} registered and transitioned to Staging.')
+
+        logger.debug(f'Model {model_name} version {model_version.version} registered and promoted to Production.')
     except Exception as e:
         logger.error('Error during model registration: %s', e)
         raise
