@@ -1,0 +1,60 @@
+name: DVC Pipeline Validation
+
+# Validates that the DVC pipeline (data_ingestion -> data_preprocessing -> model_building ->
+# model_evaluation) still runs end-to-end and produces a model that clears the accuracy gate
+# in params.yaml. This is separate from cicd.yaml on purpose: it's a heavier job (can involve
+# retraining the LightGBM model) that only needs to run when something in the pipeline itself
+# changes, and it never gates or blocks the build/deploy pipeline.
+#
+# model_registration is deliberately NOT part of the repro target below, so this job can never
+# promote a model to MLflow's Production stage on its own.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/data/**'
+      - 'src/model/**'
+      - 'dvc.yaml'
+      - 'dvc.lock'
+      - 'params.yaml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  validate-pipeline:
+    name: Validate DVC pipeline reproduces
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          python -m nltk.downloader stopwords wordnet
+
+      - name: Reproduce the pipeline through model_evaluation
+        env:
+          # Throwaway local MLflow store so this run never writes to the shared production
+          # tracking server. Everything data_ingestion/preprocessing/model_building need is
+          # already in the git checkout, so no DVC remote is required for this to run.
+          MLFLOW_TRACKING_URI: file:./mlruns-ci
+        run: dvc repro model_evaluation
+
+      - name: Show quality-gate result
+        if: always()
+        run: |
+          if [ -f experiment_info.json ]; then
+            cat experiment_info.json
+          else
+            echo "experiment_info.json was not produced - the pipeline failed before the quality gate."
+          fi
