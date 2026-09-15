@@ -62,6 +62,14 @@ def preprocess_comment(comment):
 def normalize_text(df):
     """Apply preprocessing to the text data in the dataframe."""
     try:
+        if 'clean_comment' not in df.columns or 'category' not in df.columns:
+            raise ValueError("Input data must include 'clean_comment' and 'category' columns.")
+        if df['clean_comment'].isna().any():
+            raise ValueError("Found null clean_comment values.")
+        if pd.to_numeric(df['category'], errors='coerce').isna().any():
+            raise ValueError("Found non-numeric category values.")
+        if not set(pd.to_numeric(df['category']).astype(int).unique()).issubset({-1, 0, 1}):
+            raise ValueError("Category values must be in {-1, 0, 1}.")
         df['clean_comment'] = df['clean_comment'].apply(preprocess_comment)
         logger.debug('Text normalization completed')
         return df

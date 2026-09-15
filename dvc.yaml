@@ -47,6 +47,8 @@ stages:
     metrics:
     - reports/metrics.json:
         cache: false
+    - reports/calibration_metrics.json:
+        cache: false
     plots:
     - reports/confusion_matrix_data.csv:
         cache: false

@@ -26,6 +26,8 @@ DATA_URL = (
     'https://raw.githubusercontent.com/Himanshu-1703/reddit-sentiment-analysis/'
     'refs/heads/main/data/reddit.csv'
 )
+REQUIRED_COLUMNS = {'clean_comment', 'category'}
+ALLOWED_CATEGORIES = {-1, 0, 1}
 
 
 def load_params(params_path: str) -> dict:
@@ -75,6 +77,20 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
     except KeyError as e:
         logger.error('Missing column in the dataframe: %s', e)
         raise
+
+
+def validate_schema(df: pd.DataFrame) -> None:
+    """Validate minimum schema and label ranges before train/test split."""
+    missing_columns = REQUIRED_COLUMNS - set(df.columns)
+    if missing_columns:
+        raise ValueError(f"Missing required columns: {sorted(missing_columns)}")
+
+    invalid_categories = set(pd.to_numeric(df['category'], errors='coerce').dropna().astype(int).unique()) - ALLOWED_CATEGORIES
+    if invalid_categories:
+        raise ValueError(f"Unexpected category labels found: {sorted(invalid_categories)}")
+
+    if df['clean_comment'].astype(str).str.strip().eq('').all():
+        raise ValueError("All comments are empty after normalization checks.")
     except Exception as e:
         logger.error('Unexpected error during preprocessing: %s', e)
         raise
@@ -109,6 +125,7 @@ def main():
 
         # Preprocess the data
         final_df = preprocess_data(df)
+        validate_schema(final_df)
 
         # Split the data into training and testing sets
         train_data, test_data = train_test_split(final_df, test_size=test_size, random_state=42)

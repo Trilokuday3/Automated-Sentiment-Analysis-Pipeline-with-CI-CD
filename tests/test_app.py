@@ -74,7 +74,19 @@ def test_health_ok(client):
     response = client.get('/health')
     assert response.status_code == 200
     data = response.get_json()
-    assert data == {"status": "ok", "model_loaded": True, "vectorizer_loaded": True}
+    assert data["status"] == "ok"
+    assert data["model_loaded"] is True
+    assert data["vectorizer_loaded"] is True
+    assert data["api_version"] == "v1"
+    assert "alerts" in data
+
+
+def test_monitoring_dashboard_ok(client):
+    response = client.get('/api/v1/monitoring/dashboard')
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "ok"
+    assert "monitoring" in payload
 
 
 # --- POST /predict_with_timestamps ---

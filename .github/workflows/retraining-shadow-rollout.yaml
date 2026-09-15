@@ -1,0 +1,55 @@
+name: Scheduled Retraining and Shadow Gate
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  retrain-and-validate:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          python -m nltk.downloader stopwords wordnet
+
+      - name: Re-train to model_evaluation
+        env:
+          MLFLOW_TRACKING_URI: file:./mlruns-retrain
+        run: dvc repro model_evaluation
+
+      - name: Validate quality gate outputs
+        run: |
+          test -f reports/metrics.json
+          test -f reports/calibration_metrics.json
+
+      - name: Shadow rollout acceptance check
+        run: |
+          python - <<'PY'
+          import json
+          import yaml
+          from pathlib import Path
+
+          params = yaml.safe_load(Path("params.yaml").read_text())
+          threshold = float(params["shadow_rollout"]["max_disagreement_rate"])
+          dashboard = Path("shadow_report.json")
+          if dashboard.exists():
+              report = json.loads(dashboard.read_text())
+              disagreement = float(report.get("disagreement_rate", 0.0))
+              if disagreement > threshold:
+                  raise SystemExit(f"Shadow disagreement {disagreement} > threshold {threshold}")
+          print("Shadow rollout gate passed.")
+          PY

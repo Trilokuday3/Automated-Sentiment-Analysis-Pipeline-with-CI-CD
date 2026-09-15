@@ -6,7 +6,7 @@ import sys
 import yaml
 import mlflow
 import mlflow.sklearn
-from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.metrics import classification_report, confusion_matrix, brier_score_loss
 from sklearn.feature_extraction.text import TfidfVectorizer
 import os
 import matplotlib.pyplot as plt
@@ -135,6 +135,9 @@ def save_metrics(report: dict, file_path: str) -> None:
             'weighted_avg_precision': weighted_avg.get('precision'),
             'weighted_avg_recall': weighted_avg.get('recall'),
             'weighted_avg_f1-score': weighted_avg.get('f1-score'),
+            'negative_recall': report.get('-1', {}).get('recall'),
+            'neutral_recall': report.get('0', {}).get('recall'),
+            'positive_recall': report.get('1', {}).get('recall'),
         }
         os.makedirs(os.path.dirname(file_path), exist_ok=True)
         with open(file_path, 'w') as file:
@@ -153,6 +156,28 @@ def save_confusion_matrix_data(y_test: np.ndarray, y_pred: np.ndarray, file_path
         logger.debug('Confusion matrix plot data saved to %s', file_path)
     except Exception as e:
         logger.error('Error occurred while saving confusion matrix plot data: %s', e)
+        raise
+
+
+def save_calibration_metrics(model, X_test: np.ndarray, y_test: np.ndarray, file_path: str) -> None:
+    """Save multiclass Brier score so calibration regressions are visible in DVC metrics."""
+    try:
+        probabilities = model.predict_proba(X_test)
+        classes = sorted(np.unique(y_test))
+        y_true_one_hot = np.zeros((len(y_test), len(classes)))
+        class_to_idx = {cls: idx for idx, cls in enumerate(classes)}
+        for row_idx, label in enumerate(y_test):
+            y_true_one_hot[row_idx, class_to_idx[label]] = 1
+        brier = np.mean([
+            brier_score_loss(y_true_one_hot[:, idx], probabilities[:, idx])
+            for idx in range(len(classes))
+        ])
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        with open(file_path, 'w') as file:
+            json.dump({'brier_score': float(brier)}, file, indent=4)
+        logger.debug('Calibration metrics saved to %s', file_path)
+    except Exception as e:
+        logger.error('Error occurred while saving calibration metrics: %s', e)
         raise
 
 
@@ -225,6 +250,7 @@ def main():
             # needing to open MLflow.
             save_metrics(report, os.path.join(root_dir, 'reports', 'metrics.json'))
             save_confusion_matrix_data(y_test, y_pred, os.path.join(root_dir, 'reports', 'confusion_matrix_data.csv'))
+            save_calibration_metrics(model, X_test_tfidf, y_test, os.path.join(root_dir, 'reports', 'calibration_metrics.json'))
 
             # Quality gate: don't hand a regressed model to register_model.py.
             # This deliberately runs before save_model_info() so a model that fails

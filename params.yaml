@@ -13,3 +13,14 @@ model_evaluation:
 
 mlflow:
   tracking_uri: http://13.233.120.68:5000/
+
+monitoring:
+  latency_alert_ms: 750
+  drift_alert_threshold: 0.25
+  baseline_class_distribution:
+    "1": 0.40
+    "0": 0.40
+    "-1": 0.20
+
+shadow_rollout:
+  max_disagreement_rate: 0.20

@@ -15,6 +15,7 @@ jobs:
   integration:
     name: Continuous Integration
     runs-on: ubuntu-latest
+    environment: development
     steps:
       - name: Checkout Code
         uses: actions/checkout@v3
@@ -37,10 +38,16 @@ jobs:
       - name: Run unit tests
         run: pytest tests/ -v --cov=flask_app --cov=src --cov-report=term-missing --cov-fail-under=60
 
+      - name: Dependency vulnerability scan
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+
   build-and-push-ecr-image:
     name: Continuous Delivery
     needs: integration
     runs-on: ubuntu-latest
+    environment: staging
     steps:
       - name: Checkout Code
         uses: actions/checkout@v3
@@ -70,11 +77,26 @@ jobs:
           # specific build can always be redeployed later. The `latest` tag is only moved to
           # point at this build once the Continuous-Deployment job confirms it's healthy.
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} .
+          docker save $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} -o image.tar
+          docker load -i image.tar
+          docker image ls
+          rm -f image.tar
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Container vulnerability scan
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ steps.build-image.outputs.image }}
+          format: 'table'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
   Continuous-Deployment:
     needs: build-and-push-ecr-image
     runs-on: self-hosted
+    environment: production
     steps:
       - name: Checkout
         uses: actions/checkout@v3
