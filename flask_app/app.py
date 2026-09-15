@@ -93,8 +93,8 @@ def _load_secret(secret_name):
         secret = response.get('SecretString')
         if secret:
             return secret
-    except (BotoCoreError, ClientError) as exc:
-        logger.warning("Failed to read secret %s: %s", secret_name, exc)
+    except (BotoCoreError, ClientError):
+        logger.warning("Failed to read secret from secrets manager")
     return None
 
 
@@ -425,7 +425,7 @@ def predict_with_timestamps():
             monitoring_state.track_shadow(predictions, shadow_predictions)
     except Exception as e:
         logger.error("Error in /predict_with_timestamps: %s", e)
-        return error_response("MODEL_INFERENCE_ERROR", f"Prediction failed: {str(e)}", 500)
+        return error_response("MODEL_INFERENCE_ERROR", "Prediction failed", 500)
 
     # Return the response with original comments, predicted sentiments, and timestamps
     response = [
@@ -472,7 +472,7 @@ def predict():
             monitoring_state.track_shadow(predictions, shadow_predictions)
     except Exception as e:
         logger.error("Error in /predict: %s", e)
-        return error_response("MODEL_INFERENCE_ERROR", f"Prediction failed: {str(e)}", 500)
+        return error_response("MODEL_INFERENCE_ERROR", "Prediction failed", 500)
 
     # Return the response with original comments and predicted sentiments
     response = [{"comment": comment, "sentiment": sentiment} for comment, sentiment in zip(comments, predictions)]
@@ -531,7 +531,7 @@ def generate_chart():
         return send_file(io.BytesIO(content), mimetype='image/png')
     except Exception as e:
         app.logger.error(f"Error in /generate_chart: {e}")
-        return error_response("CHART_GENERATION_ERROR", f"Chart generation failed: {str(e)}", 500)
+        return error_response("CHART_GENERATION_ERROR", "Chart generation failed", 500)
 
 
 @app.route('/generate_wordcloud', methods=['POST'])
@@ -579,7 +579,7 @@ def generate_wordcloud():
         return send_file(io.BytesIO(content), mimetype='image/png')
     except Exception as e:
         app.logger.error(f"Error in /generate_wordcloud: {e}")
-        return error_response("WORDCLOUD_GENERATION_ERROR", f"Word cloud generation failed: {str(e)}", 500)
+        return error_response("WORDCLOUD_GENERATION_ERROR", "Word cloud generation failed", 500)
 
 
 @app.route('/generate_trend_graph', methods=['POST'])
@@ -672,7 +672,7 @@ def generate_trend_graph():
         return send_file(io.BytesIO(content), mimetype='image/png')
     except Exception as e:
         app.logger.error(f"Error in /generate_trend_graph: {e}")
-        return error_response("TREND_GENERATION_ERROR", f"Trend graph generation failed: {str(e)}", 500)
+        return error_response("TREND_GENERATION_ERROR", "Trend graph generation failed", 500)
 
 
 if __name__ == '__main__':
